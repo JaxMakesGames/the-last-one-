@@ -186,7 +186,7 @@ const end=panel(1.2,.6,cam,0,0,-.55);end.material.depthTest=false;end.renderOrde
 let mode='menu',done=false;try{done=!!localStorage.p1}catch(e){}
 function showMenu(extra){menu.write(['ПОСЛЕДНИЙ','THE LAST ONE','CAMPAIGN (Level '+lvl+')',done?'NEW GAME+':'NEW GAME+ [LOCKED]','SETTINGS: snap turn '+(snap?'ON':'OFF'),'CREDITS',extra||''],'#d8d2c0','rgba(30,8,8,.92)')}
 let snap=true;showMenu();
-function start(){evClear();cool=35+Math.random()*30;devTyped='';devDisp.write(['-----']);mode='play';if(master){master.gain.value=1;drone.gain.value=0}if(hum)hum.gain.value=.012;resetMimic();menu.visible=end.visible=black.visible=false;rig.position.set(0,0,1);rig.rotation.y=0;
+function start(){release();evClear();cool=35+Math.random()*30;devTyped='';devDisp.write(['-----']);mode='play';if(master){master.gain.value=1;drone.gain.value=0}if(hum)hum.gain.value=.012;resetMimic();menu.visible=end.visible=black.visible=false;rig.position.set(0,0,1);rig.rotation.y=0;
 st={n:0,typed:'',t:0,m:'wait',taps:0,ig:0,crumbs:[],g:0,next:12};fuse.visible=true;levers.forEach(l=>l.rotation.z=0);disp.write(['----']);door.position.z=-29;
 mimic.visible=ghost.visible=tall.visible=false;lamps.forEach(a=>a.color.set(0xcfe0c0));if(lvl==1)say('Restore the power and get out.');load()}
 function die(){evClear();mode='dead';if(master)master.gain.value=0;black.visible=end.visible=true;if(hum)hum.gain.value=0;end.write(['ПИР НА ТВОЁМ ТЕЛЕ','','RESTART LEVEL'],'#c4101a','#000');tone(55,4,'sawtooth',.3,30)}
@@ -265,17 +265,36 @@ R.domElement.onpointermove=e=>{if(!e.buttons)return;drag+=Math.abs(e.movementX)+
 cam.rotation.order='YXZ';
 R.domElement.onpointerup=e=>{if(drag>6)return;ray.setFromCamera({x:e.clientX/innerWidth*2-1,y:1-e.clientY/innerHeight*2},cam);use(ray.ray.origin.clone(),ray.ray.direction.clone())};
 vr.onclick=async()=>{audio();try{cam.rotation.set(0,0,0);R.xr.setSession(await navigator.xr.requestSession('immersive-vr',{optionalFeatures:['local-floor']}))}catch(e){vr.textContent='VR needs the Quest browser over https'}};
-const vel=V();let turned=false,stepD=0;
-function move(dt){const push=V();let touching=0;
-for(const c of hands){if(!c.pad)continue;const now=c.position.clone(),d=now.clone().sub(c.last).applyQuaternion(rig.quaternion);c.last.copy(now);
-const w=c.getWorldPosition(V());
-if((w.y<.35||hit(w.x,w.z,.08)||c.pad.buttons[1]?.pressed)&&d.length()<.2){push.sub(d);touching++}
-const ax=c.pad.axes[2]||0;if(c===hands[1]){if(Math.abs(ax)>.7&&!turned){turned=true;if(snap){const h=cam.getWorldPosition(V()),a=-Math.sign(ax)*Math.PI/6,o=rig.position.clone().sub(h).applyAxisAngle(V(0,1,0),a);rig.position.set(h.x+o.x,0,h.z+o.z);rig.rotation.y+=a}}if(Math.abs(ax)<.3)turned=false;if(!snap&&Math.abs(ax)>.3)rig.rotation.y-=ax*dt*2}}
-if(touching)vel.set(push.x/touching,0,push.z/touching).multiplyScalar(1.5/dt).clampLength(0,4);else vel.multiplyScalar(Math.exp(-3*dt));
-const f=cam.getWorldDirection(V()).setY(0).normalize(),k=(a)=>keys[a]?1:0,fw=k('KeyW')-k('KeyS'),sd=k('KeyD')-k('KeyA');
-const p=cam.getWorldPosition(V()),before=p.clone();slide(p,(vel.x+(f.x*fw-f.z*sd)*2.2)*dt,(vel.z+(f.z*fw+f.x*sd)*2.2)*dt);
-rig.position.x+=p.x-before.x;rig.position.z+=p.z-before.z;
-stepD+=p.distanceTo(before);if(stepD>.7){stepD=0;tone(70,.1,'triangle',.12,40)}}
+const vel=V();let turned=false,stepD=0,tall_h=1.2;
+/* push logic: a touching hand stays planted and the body moves the opposite way */
+function gorilla(list,dt){let x=0,z=0,n=0;
+for(const h of list){const t=h.target,touch=h.grip||t.y<(h.anchor?.09:.04)||hit(t.x,t.z,h.anchor?.11:.07);
+if(!touch){h.anchor=null;continue}
+if(!h.anchor||Math.hypot(h.anchor.x-t.x,h.anchor.z-t.z)>.8){h.anchor={x:t.x,z:t.z};continue}
+x+=h.anchor.x-t.x;z+=h.anchor.z-t.z;n++}
+if(n){x/=n;z/=n;const l=Math.hypot(x,z),max=4.5*dt;if(l>max){x*=max/l;z*=max/l}vel.x+=(x/dt-vel.x)*.35;vel.z+=(z/dt-vel.z)*.35}
+else{const k=Math.exp(-4*dt);vel.x*=k;vel.z*=k;x=vel.x*dt;z=vel.z*dt}
+return{x,z}}
+const release=()=>{vel.x=vel.z=0;hands.forEach(c=>c.anchor=null)};
+/* long virtual arms, scaled to the player's height; visual only, the camera is never moved up or down */
+for(const c of hands){c.clear();c.hand=new T.Group();box(.1,.07,.14,mat(0xe8e6dc),0,0,0,c.hand);box(.105,.03,.04,mat(0x8a0f12),0,.025,.03,c.hand);
+c.arm=new T.Group();box(.075,.075,1,mat(0xe8e6dc),0,0,0,c.arm);[-.15,.1,.3].forEach(k=>box(.08,.08,.04,mat(0x8a0f12),0,0,k,c.arm));
+c.hand.visible=c.arm.visible=false;scene.add(c.hand,c.arm);c.target=V();c.addEventListener('connected',e=>c.side=e.data.handedness=='left'?-1:1)}
+function arms(){tall_h=Math.max(tall_h,Math.min(2.1,cam.position.y));const k=Math.max(1.6,Math.min(2.3,(tall_h-.22)/(tall_h*.4)));
+const head=cam.getWorldPosition(V()),f=cam.getWorldDirection(V()).setY(0).normalize();
+for(const c of hands){c.hand.visible=c.arm.visible=!!c.pad;if(!c.pad)continue;const q=c.side||1;
+const sh=V(head.x-f.z*.18*q,head.y-.22,head.z+f.x*.18*q);
+c.target.copy(c.getWorldPosition(V())).sub(sh).multiplyScalar(k).add(sh);c.grip=!!c.pad.buttons[1]?.pressed;
+c.hand.position.copy(c.target);c.hand.position.y=Math.max(.035,c.target.y);c.getWorldQuaternion(c.hand.quaternion);
+c.arm.position.copy(sh).lerp(c.hand.position,.5);c.arm.lookAt(c.hand.position);c.arm.scale.z=Math.max(.05,sh.distanceTo(c.hand.position))}}
+function move(dt){const on=hands.filter(c=>c.pad);
+const r=hands.find(c=>c.pad&&c.side==1),ax=r?.pad.axes[2]||0;
+if(Math.abs(ax)>.7&&!turned){turned=true;if(snap){const h=cam.getWorldPosition(V()),a=-Math.sign(ax)*Math.PI/6,o=rig.position.clone().sub(h).applyAxisAngle(V(0,1,0),a);rig.position.set(h.x+o.x,0,h.z+o.z);rig.rotation.y+=a;release();return}}
+if(Math.abs(ax)<.3)turned=false;if(!snap&&Math.abs(ax)>.3){rig.rotation.y-=ax*dt*2;release()}
+const d=gorilla(on,dt),f=cam.getWorldDirection(V()).setY(0).normalize(),k=a=>keys[a]?1:0,fw=k('KeyW')-k('KeyS'),sd=k('KeyD')-k('KeyA');
+const p=cam.getWorldPosition(V()),bx=p.x,bz=p.z;slide(p,d.x+(f.x*fw-f.z*sd)*2.2*dt,d.z+(f.z*fw+f.x*sd)*2.2*dt);
+rig.position.x+=p.x-bx;rig.position.z+=p.z-bz;rig.position.y=0;
+stepD+=Math.hypot(p.x-bx,p.z-bz);if(stepD>.7){stepD=0;tone(70,.1,'triangle',.12,40)}}
 
 /* AI: A* pathfinding on a grid */
 const C=.4,NX=41,NZ=108,px=i=>-8+i*C,pz=j=>-40+j*C;
@@ -355,11 +374,12 @@ lamps.forEach(l=>l.intensity=Math.random()<.015?.05:l.intensity+(bright-l.intens
 /* loop */
 const clock=new T.Clock();
 R.setAnimationLoop(()=>{const dt=Math.min(clock.getDelta(),.05)||.016,time=clock.elapsedTime;scene.updateMatrixWorld();
-if(mode=='play'){move(dt);enemies(dt,time);if(mode=='play'&&lvl<7)haunt(dt,time);anim(dt,time);if(lvl==7&&cam.getWorldPosition(V()).z<-20){mode='fall';mimic.visible=false}
-for(const c of hands){if(!c.pad)continue;const w=c.getWorldPosition(V());
-for(const i of items){const near=i.visible&&w.distanceTo(i.position)<.12;if(near&&!c.inside.has(i)){i.fn();c.pad.hapticActuators?.[0]?.pulse(.5,60)}near?c.inside.add(i):c.inside.delete(i)}
+if(mode=='play'){arms();move(dt);arms();enemies(dt,time);if(mode=='play'&&lvl<7)haunt(dt,time);anim(dt,time);if(lvl==7&&cam.getWorldPosition(V()).z<-20){mode='fall';mimic.visible=false}
+for(const c of hands){if(!c.pad)continue;const w=c.hand.position.clone();
+let best=null,bd=.12;for(const i of items){const d=i.visible?w.distanceTo(i.position):9;if(d<bd){bd=d;best=i}}
+if(best&&best!==c.last){best.fn();c.pad.hapticActuators?.[0]?.pulse(.5,60)}c.last=best;
 const n=mimic.visible&&Math.hypot(w.x-mimic.position.x,w.z-mimic.position.z)<.35&&w.y>.4&&w.y<1.8;if(n&&!c.touch)tap();c.touch=n}}
 if(mode=='fall'){fall+=dt;rig.position.y-=dt*Math.min(12,fall*5);const k=Math.min(1,fall/5);scene.background.set(0x9fd0ff).lerp(new T.Color(0xffffff),k);scene.fog.color.copy(scene.background);scene.fog.near=1;scene.fog.far=60-58*k;
 if(fall>6){rig.position.y=0;finish();black.material.color.set(0xffffff);black.visible=end.visible=true;end.write(['ПОСЛЕДНИЙ','YOU ARE FREE.','Campaign completed.'],'#222','#fff')}}
-if(mode=='play'||mode=='siren')events(dt);ambience(dt,time);if((hudT-=dt)<0)hud.visible=false;if(mode=='play'&&lvl==1&&hudT<-12)say(hint(),6);listen();R.render(scene,cam)});
+if(mode=='play'||mode=='siren')events(dt);ambience(dt,time);if((hudT-=dt)<0)hud.visible=false;if(mode=='play'&&lvl==1&&hudT<-12)say(hint(),6);arms();listen();R.render(scene,cam)});
 </script></body></html>
